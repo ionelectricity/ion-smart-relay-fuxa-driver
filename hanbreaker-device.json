@@ -7,7 +7,8 @@
     "polling": 1000,
     "property": {},
     "tags": {
-      "t_config_ip": { "id": "t_config_ip", "name": "Config_IP", "type": "string", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_ip": { "id": "t_config_ip", "name": "Config_IP", "type": "string", "init": "192.168.1.50", "daq": { "enabled": false, "interval": 60 } },
+      
       "t_ev_pqi_idx": { "id": "t_ev_pqi_idx", "name": "Events.LastPQI_Index", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_ev_pqi_data": { "id": "t_ev_pqi_data", "name": "Events.LastPQI_Data", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
       "t_ev_sys_idx": { "id": "t_ev_sys_idx", "name": "Events.LastSystem_Index", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
@@ -24,6 +25,9 @@
       "t_l1_thdi": { "id": "t_l1_thdi", "name": "Line_1.THD_I", "type": "number", "daq": { "enabled": false, "interval": 60 } },
       "t_l1_rel": { "id": "t_l1_rel", "name": "Line_1.Relay", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
       "t_l1_man": { "id": "t_l1_man", "name": "Line_1.Manual", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
+      "t_l1_pqi_s": { "id": "t_l1_pqi_s", "name": "Line_1.PQI_State", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l1_pqi_v": { "id": "t_l1_pqi_v", "name": "Line_1.PQI_Value", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l1_pqi_d": { "id": "t_l1_pqi_d", "name": "Line_1.PQI_Duration", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l1_v": { "id": "t_fft_l1_v", "name": "FFT.Line_1_V", "type": "string", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l1_i": { "id": "t_fft_l1_i", "name": "FFT.Line_1_I", "type": "string", "daq": { "enabled": false, "interval": 60 } },
 
@@ -38,6 +42,9 @@
       "t_l2_thdi": { "id": "t_l2_thdi", "name": "Line_2.THD_I", "type": "number", "daq": { "enabled": false, "interval": 60 } },
       "t_l2_rel": { "id": "t_l2_rel", "name": "Line_2.Relay", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
       "t_l2_man": { "id": "t_l2_man", "name": "Line_2.Manual", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
+      "t_l2_pqi_s": { "id": "t_l2_pqi_s", "name": "Line_2.PQI_State", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l2_pqi_v": { "id": "t_l2_pqi_v", "name": "Line_2.PQI_Value", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l2_pqi_d": { "id": "t_l2_pqi_d", "name": "Line_2.PQI_Duration", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l2_v": { "id": "t_fft_l2_v", "name": "FFT.Line_2_V", "type": "string", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l2_i": { "id": "t_fft_l2_i", "name": "FFT.Line_2_I", "type": "string", "daq": { "enabled": false, "interval": 60 } },
 
@@ -52,6 +59,9 @@
       "t_l3_thdi": { "id": "t_l3_thdi", "name": "Line_3.THD_I", "type": "number", "daq": { "enabled": false, "interval": 60 } },
       "t_l3_rel": { "id": "t_l3_rel", "name": "Line_3.Relay", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
       "t_l3_man": { "id": "t_l3_man", "name": "Line_3.Manual", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
+      "t_l3_pqi_s": { "id": "t_l3_pqi_s", "name": "Line_3.PQI_State", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l3_pqi_v": { "id": "t_l3_pqi_v", "name": "Line_3.PQI_Value", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l3_pqi_d": { "id": "t_l3_pqi_d", "name": "Line_3.PQI_Duration", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l3_v": { "id": "t_fft_l3_v", "name": "FFT.Line_3_V", "type": "string", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l3_i": { "id": "t_fft_l3_i", "name": "FFT.Line_3_I", "type": "string", "daq": { "enabled": false, "interval": 60 } },
 
@@ -66,6 +76,9 @@
       "t_l4_thdi": { "id": "t_l4_thdi", "name": "Line_4.THD_I", "type": "number", "daq": { "enabled": false, "interval": 60 } },
       "t_l4_rel": { "id": "t_l4_rel", "name": "Line_4.Relay", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
       "t_l4_man": { "id": "t_l4_man", "name": "Line_4.Manual", "type": "boolean", "daq": { "enabled": false, "interval": 60 } },
+      "t_l4_pqi_s": { "id": "t_l4_pqi_s", "name": "Line_4.PQI_State", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l4_pqi_v": { "id": "t_l4_pqi_v", "name": "Line_4.PQI_Value", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
+      "t_l4_pqi_d": { "id": "t_l4_pqi_d", "name": "Line_4.PQI_Duration", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l4_v": { "id": "t_fft_l4_v", "name": "FFT.Line_4_V", "type": "string", "daq": { "enabled": false, "interval": 60 } },
       "t_fft_l4_i": { "id": "t_fft_l4_i", "name": "FFT.Line_4_I", "type": "string", "daq": { "enabled": false, "interval": 60 } }
     }
