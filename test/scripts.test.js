@@ -1,0 +1,228 @@
+'use strict';
+// Runs the FUXA scripts against the ion-lan relay simulator, in a stand-in for FUXA's server.
+//
+// The stand-in does with the two files users import what FUXA's server does with them:
+//  - It keeps the device file's tags the way FUXA's server device type (FuxaServer) does. Each tag
+//    starts at its init value, converted to the tag's type, and $setTag converts again.
+//  - It compiles the scripts file the way FUXA's server/runtime/scripts/msm.js does: one CommonJS
+//    module compiled from <server>/runtime/scripts/msm-scripts.js, each script an async function,
+//    with $getTagId, $getTag and $setTag as globals.
+// Then it runs the scripts against a simulated iON Smart Relay and checks the tags. The tests run
+// only when ION_LAN_SIMULATOR names the simulator script, simulator/ion_sim.py in the ion-lan
+// repository. The simulator needs Python 3: python3, or the interpreter that PYTHON names.
+//
+//   ION_LAN_SIMULATOR=/path/to/ion-lan/simulator/ion_sim.py node --test test/scripts.test.js
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+const { test } = require('node:test');
+
+const ROOT = path.join(__dirname, '..');
+const SIMULATOR = process.env.ION_LAN_SIMULATOR;
+const skip = SIMULATOR ? false : 'ION_LAN_SIMULATOR names no simulator script';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Start a simulated four-channel relay on a free local port. Resolves to { port, stop() }. */
+function startRelay() {
+  return new Promise((resolve, reject) => {
+    const args = [SIMULATOR, 'relay', '--refresh', '0.5', '--apply-delay', '0.2'];
+    const child = spawn(process.env.PYTHON || 'python3', args, { stdio: ['ignore', 'pipe', 'inherit'] });
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`the simulator stopped with exit code ${code}`)));
+    readline.createInterface({ input: child.stdout }).once('line', (line) => {
+      let port;
+      try {
+        ({ port } = JSON.parse(line));
+      } catch {
+        child.kill();
+        reject(new Error(`the simulator didn't start: ${line}`));
+        return;
+      }
+      const stop = async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          const exited = once(child, 'exit');
+          child.kill();
+          await exited;
+        }
+      };
+      resolve({ port, stop });
+    });
+  });
+}
+
+/** Drive the simulated relay through its test interface. */
+function control(port, actions) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(actions);
+    const headers = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) };
+    const options = { host: '127.0.0.1', port, method: 'POST', path: '/__sim/control', headers, agent: false };
+    const request = http.request(options, (answer) => {
+      answer.resume();
+      answer.once('end', () => (answer.statusCode === 200 ? resolve() : reject(new Error(`HTTP ${answer.statusCode}`))));
+    });
+    request.once('error', reject);
+    request.end(body);
+  });
+}
+
+/** The simulated relay's state, as its test interface reports it. */
+function relayState(port) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/__sim/state', agent: false }, (answer) => {
+      let text = '';
+      answer.setEncoding('utf8');
+      answer.on('data', (chunk) => { text += chunk; });
+      answer.once('end', () => resolve(JSON.parse(text)));
+    }).once('error', reject);
+  });
+}
+
+/** Wait until check() returns something truthy, and return that. */
+async function waitFor(check, what, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+// How FUXA converts a value to a tag's type: parseValue in server/runtime/devices/device-utils.js,
+// and the same rules in _parseValue in server/runtime/devices/fuxaserver/index.js (FUXA master,
+// 2026-10-31). A string tag keeps the value as it is.
+function parseValue(value, type) {
+  if (type === 'number') return parseFloat(value);
+  if (type === 'boolean') {
+    if (value === null || value === undefined || value === '') return false;
+    if (typeof value === 'string') {
+      const lower = value.toLowerCase().trim();
+      return lower === 'true' || lower === '1';
+    }
+    return Boolean(value);
+  }
+  return value;
+}
+
+// The two files users import into FUXA, found by the end of their names.
+const exportFile = (ending) => path.join(ROOT, fs.readdirSync(ROOT).find((name) => name.endsWith(ending)));
+const DEVICE_FILE = exportFile('-device.json');
+const SCRIPTS_FILE = exportFile('-scripts.json');
+
+/** Compile the scripts the way FUXA's msm.js does: one module, from <server>/runtime/scripts/msm-scripts.js. */
+function compileScripts(scripts, serverDir) {
+  let functions = '';
+  let exported = '';
+  for (const script of scripts) {
+    const params = script.parameters.map((p) => p.name).join(',');
+    functions += `${script.sync ? '' : 'async'} function ${script.name} (${params}) { try { ${script.code} \n} catch (fuxaError) { console.log(fuxaError); return JSON.stringify(fuxaError); } }`;
+    exported += `${script.name}: ${script.name}, `;
+  }
+  const source = `const path = require('path');  ${functions} module.exports = { ${exported} };`;
+  const compiled = new module.constructor();
+  compiled._compile(source, path.join(serverDir, 'runtime', 'scripts', 'msm-scripts.js'));
+  return compiled.exports;
+}
+
+/**
+ * A stand-in for FUXA's server, with the device file's tags and the scripts file's scripts.
+ * `inits` replaces tags' init values by tag name, as a user does in the device file before importing.
+ */
+function startFuxa(inits = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuxa-'));
+  fs.mkdirSync(path.join(dir, 'runtime', 'scripts'), { recursive: true });
+  // The ion-lan package, installed in the server folder as the README says: here, a link to the
+  // package in the ion-lan repository, next to the simulator.
+  fs.mkdirSync(path.join(dir, 'node_modules', '@ionelectricity'), { recursive: true });
+  fs.symlinkSync(path.resolve(path.dirname(SIMULATOR), '..', 'js'), path.join(dir, 'node_modules', '@ionelectricity', 'lan'), 'dir');
+
+  // FUXA's server runs only devices of its server type, which hold their tags' values. A tag
+  // starts at its init value, converted to its type, or at false, 0 or ''. For a device of any
+  // other type, such as internal, $getTag finds no value and $setTag stores nothing.
+  const devices = JSON.parse(fs.readFileSync(DEVICE_FILE, 'utf8'));
+  const tags = new Map(devices.flatMap((device) => Object.values(device.tags).map((tag) => [tag.id, { device, tag }])));
+  const values = new Map();
+  for (const [id, { device, tag }] of tags) {
+    if (device.type !== 'FuxaServer') continue;
+    const init = tag.name in inits ? inits[tag.name] : tag.init;
+    const fallback = { boolean: false, number: 0, string: '' }[tag.type];
+    values.set(id, init !== undefined && init !== null && init !== '' ? parseValue(init, tag.type) : fallback ?? null);
+  }
+  global.$getTagId = (name, deviceName) => {
+    for (const [id, { device, tag }] of tags) if (tag.name === name && (!deviceName || device.name === deviceName)) return id;
+    return null;
+  };
+  global.$getTag = async (id) => (values.has(id) ? values.get(id) : null);
+  global.$setTag = async (id, value) => {
+    if (!values.has(id)) return null;
+    values.set(id, parseValue(value, tags.get(id).tag.type));
+    return true;
+  };
+
+  const globalsBefore = new Set(Object.keys(global));
+  const scripts = compileScripts(JSON.parse(fs.readFileSync(SCRIPTS_FILE, 'utf8')), dir);
+  return {
+    /** Run the script whose name ends with `ending`, with these parameters. */
+    run: (ending, ...params) => scripts[Object.keys(scripts).find((name) => name.endsWith(ending))](...params),
+    /** A tag's value, by tag name: null when FUXA holds none. */
+    tag: (name) => global.$getTag(global.$getTagId(name)),
+    stop: () => {
+      // FUXA keeps what its scripts store in globals until it restarts, and each test starts a
+      // fresh FUXA. So close the relay connections the scripts kept, and forget their globals.
+      for (const key of Object.keys(global)) {
+        if (globalsBefore.has(key)) continue;
+        const value = global[key];
+        if (value instanceof Map) for (const entry of value.values()) entry?.relay?.close?.();
+        Reflect.deleteProperty(global, key);
+      }
+      // Remove the link first, so that removing the folder can't reach the package it points to.
+      fs.unlinkSync(path.join(dir, 'node_modules', '@ionelectricity', 'lan'));
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('the telemetry script loads its package the way FUXA lets it', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    // In a FUXA script a plain require() searches only Node's global folders, never the server's
+    // node_modules (see compileScripts), so a script that loads a package that way fails.
+    const result = await fuxa.run('_Telemetry');
+    assert.doesNotMatch(String(result), /MODULE_NOT_FOUND|Cannot find module|Can't load/);
+  } finally {
+    fuxa.stop();
+    await relay.stop();
+  }
+});
+
+test('the telemetry script publishes the relay readings', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    const result = await fuxa.run('_Telemetry');
+    assert.equal(typeof (await fuxa.tag('Line_1.Voltage')), 'number', `no reading: the script returned ${result}`);
+    for (let n = 1; n <= 4; n++) {
+      const voltage = await fuxa.tag(`Line_${n}.Voltage`);
+      assert.ok(Math.abs(voltage - 230) < 5, `Line_${n} reads ${voltage} V`);
+      // Every channel starts in timetable mode.
+      assert.equal(await fuxa.tag(`Line_${n}.Manual`), false, `Line_${n}.Manual`);
+      for (const name of ['Current', 'ActivePower', 'ApparentPower', 'PowerFactor', 'EnergyImport', 'EnergyExport', 'THD_V', 'THD_I']) {
+        assert.equal(typeof (await fuxa.tag(`Line_${n}.${name}`)), 'number', `Line_${n}.${name}`);
+      }
+    }
+    // The simulated relay starts with channels 1 and 2 on.
+    const relays = await Promise.all([1, 2, 3, 4].map((n) => fuxa.tag(`Line_${n}.Relay`)));
+    assert.deepEqual(relays, [true, true, false, false]);
+  } finally {
+    fuxa.stop();
+    await relay.stop();
+  }
+});

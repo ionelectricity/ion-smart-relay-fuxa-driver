@@ -3,11 +3,16 @@
     "id": "d_hanbreaker",
     "name": "HANbreaker",
     "enabled": true,
-    "type": "internal",
+    "type": "FuxaServer",
     "polling": 1000,
     "property": {},
     "tags": {
       "t_config_ip": { "id": "t_config_ip", "name": "Config_IP", "type": "string", "init": "192.168.1.50", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_passcode": { "id": "t_config_passcode", "name": "Config_Passcode", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_https": { "id": "t_config_https", "name": "Config_HTTPS", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_ca_file": { "id": "t_config_ca_file", "name": "Config_CA_File", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_client_cert": { "id": "t_config_client_cert", "name": "Config_Client_Cert_File", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
+      "t_config_client_key": { "id": "t_config_client_key", "name": "Config_Client_Key_File", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
       
       "t_ev_pqi_idx": { "id": "t_ev_pqi_idx", "name": "Events.LastPQI_Index", "type": "number", "init": "0", "daq": { "enabled": false, "interval": 60 } },
       "t_ev_pqi_data": { "id": "t_ev_pqi_data", "name": "Events.LastPQI_Data", "type": "string", "init": "", "daq": { "enabled": false, "interval": 60 } },
