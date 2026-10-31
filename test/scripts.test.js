@@ -173,15 +173,15 @@ function startFuxa(inits = {}) {
     run: (ending, ...params) => scripts[Object.keys(scripts).find((name) => name.endsWith(ending))](...params),
     /** A tag's value, by tag name: null when FUXA holds none. */
     tag: (name) => global.$getTag(global.$getTagId(name)),
-    stop: () => {
+    stop: async () => {
       // FUXA keeps what its scripts store in globals until it restarts, and each test starts a
-      // fresh FUXA. So close the relay connections the scripts kept, and forget their globals.
-      for (const key of Object.keys(global)) {
-        if (globalsBefore.has(key)) continue;
-        const value = global[key];
-        if (value instanceof Map) for (const entry of value.values()) entry?.relay?.close?.();
-        Reflect.deleteProperty(global, key);
-      }
+      // fresh FUXA. So stop what the scripts left running (an entry's stop()), close the relay
+      // connections they kept, and forget their globals.
+      const kept = Object.keys(global).filter((key) => !globalsBefore.has(key));
+      const entries = kept.flatMap((key) => (global[key] instanceof Map ? [...global[key].values()] : []));
+      for (const entry of entries) await entry?.stop?.();
+      for (const relay of new Set(entries.map((entry) => entry?.relay).filter(Boolean))) relay.close();
+      for (const key of kept) Reflect.deleteProperty(global, key);
       // Remove the link first, so that removing the folder can't reach the package it points to.
       fs.unlinkSync(path.join(dir, 'node_modules', '@ionelectricity', 'lan'));
       fs.rmSync(dir, { recursive: true, force: true });
@@ -198,7 +198,7 @@ test('the telemetry script loads its package the way FUXA lets it', { skip }, as
     const result = await fuxa.run('_Telemetry');
     assert.doesNotMatch(String(result), /MODULE_NOT_FOUND|Cannot find module|Can't load/);
   } finally {
-    fuxa.stop();
+    await fuxa.stop();
     await relay.stop();
   }
 });
@@ -222,7 +222,7 @@ test('the telemetry script publishes the relay readings', { skip }, async () => 
     const relays = await Promise.all([1, 2, 3, 4].map((n) => fuxa.tag(`Line_${n}.Relay`)));
     assert.deepEqual(relays, [true, true, false, false]);
   } finally {
-    fuxa.stop();
+    await fuxa.stop();
     await relay.stop();
   }
 });
@@ -241,7 +241,7 @@ test('the control script refuses to switch a line that follows its timetable', {
     assert.equal(after.commands.length, before.commands.length, 'a command reached the relay');
     assert.equal(after.on[0], true);
   } finally {
-    fuxa.stop();
+    await fuxa.stop();
     await relay.stop();
   }
 });
@@ -265,7 +265,7 @@ test('the control script takes manual control of a line and switches it', { skip
     assert.equal((await relayState(relay.port)).modes[0], 0);
     assert.equal(await fuxa.tag('Line_1.Manual'), false);
   } finally {
-    fuxa.stop();
+    await fuxa.stop();
     await relay.stop();
   }
 });
@@ -281,7 +281,75 @@ test('the control script sends nothing when a parameter is wrong', { skip }, asy
     assert.match(String(await fuxa.run('_Control', 0, 'manual', 'maybe')), /state must be true or false/);
     assert.equal((await relayState(relay.port)).commands.length, before);
   } finally {
-    fuxa.stop();
+    await fuxa.stop();
+    await relay.stop();
+  }
+});
+
+test('the three scripts load the package and reach the relay with the same code', () => {
+  // FUXA compiles each script on its own, so each carries the loading block and the settings
+  // helper. They must stay the same, or the scripts stop sharing one connection per relay.
+  const shared = (code) => {
+    const start = code.indexOf('let SmartRelay;');
+    const end = code.indexOf('\n}\n', code.indexOf('async function relayFromSettings('));
+    return start >= 0 && end > start ? code.slice(start, end + 2) : null;
+  };
+  const blocks = JSON.parse(fs.readFileSync(SCRIPTS_FILE, 'utf8')).map((script) => shared(script.code));
+  assert.equal(blocks.length, 3);
+  assert.ok(blocks[0], 'the first script has no shared block');
+  for (const block of blocks) assert.equal(block, blocks[0]);
+});
+
+test('the events script copies the relay events into the tags', { skip }, async () => {
+  const relay = await startRelay();
+  // The simulated relay logs two system events as it starts, a power-up and a clock
+  // synchronisation, so a copy that stopped after them saved system record 2 as the next.
+  const fuxa = startFuxa({
+    Config_IP: `127.0.0.1:${relay.port}`, 'Events.LastSystem_Index': '2', 'Events.LastPQI_Index': '0',
+  });
+  try {
+    await control(relay.port, {
+      pq_event: { channel: 3, type: 'DIP', duration: 70, value: 175.5, dvss: 4 },
+      timetable: { 1: false }, // channel 1 follows its timetable, which now switches it off
+    });
+    const result = await fuxa.run('_Events_FFT');
+    assert.match(String(result), /^Events: monitor started, from the saved position\. Harmonics: /);
+    // PQI_State shows the event's kind for 2 seconds: 2 is a dip.
+    await waitFor(async () => (await fuxa.tag('Line_3.PQI_State')) === 2, 'the dip on Line_3');
+    assert.equal(await fuxa.tag('Line_3.PQI_Value'), 175.5); // V
+    assert.equal(await fuxa.tag('Line_3.PQI_Duration'), 70); // ms
+    const dip = JSON.parse(await fuxa.tag('Events.LastPQI_Data'));
+    assert.deepEqual([dip.type, dip.kind, dip.channel, dip.voltage], ['power_quality_event', 'dip', 3, 175.5]);
+    // The index tags hold the next record to read from each log.
+    await waitFor(async () => (await fuxa.tag('Events.LastSystem_Index')) === 3, 'the relay change copied');
+    assert.equal(await fuxa.tag('Events.LastPQI_Index'), 1);
+    const change = JSON.parse(await fuxa.tag('Events.LastSystem_Data'));
+    assert.deepEqual([change.type, change.before[0], change.after[0]], ['relay_changed', true, false]);
+    assert.match(String(await fuxa.run('_Events_FFT')), /^Events: copied as they happen\./);
+    await waitFor(async () => (await fuxa.tag('Line_3.PQI_State')) === 0, 'PQI_State back to 0');
+  } finally {
+    await fuxa.stop();
+    await relay.stop();
+  }
+});
+
+test('without a saved position the events script copies only new events', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    // A swell logged before the copy starts stays out of the tags.
+    await control(relay.port, { pq_event: { channel: 3, type: 'SWELL', duration: 40, value: 253.1, dvss: 2 } });
+    assert.match(String(await fuxa.run('_Events_FFT')), /^Events: monitor started, with the events from now on\./);
+    await sleep(1500); // the monitor's first check sets where "now" is
+    await control(relay.port, { pq_event: { channel: 4, type: 'INTERRUPT', duration: 1200, value: 0, dvss: 0 } });
+    // 1 is an interruption, which the old script never reported.
+    await waitFor(async () => (await fuxa.tag('Line_4.PQI_State')) === 1, 'the interruption on Line_4');
+    assert.equal(await fuxa.tag('Line_4.PQI_Duration'), 1200);
+    assert.equal(await fuxa.tag('Line_3.PQI_State'), 0);
+    assert.equal(await fuxa.tag('Line_3.PQI_Value'), 0);
+    await waitFor(async () => (await fuxa.tag('Events.LastPQI_Index')) === 2, 'the saved position after the interruption');
+  } finally {
+    await fuxa.stop();
     await relay.stop();
   }
 });
