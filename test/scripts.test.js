@@ -226,3 +226,62 @@ test('the telemetry script publishes the relay readings', { skip }, async () => 
     await relay.stop();
   }
 });
+
+const MANUAL = 1; // a channel's mode in the simulator's state: 0 is timetable, 1 is manual
+
+test('the control script refuses to switch a line that follows its timetable', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    // Channel 1 starts on and follows its timetable, which ignores switch commands.
+    const before = await relayState(relay.port);
+    const result = await fuxa.run('_Control', 0, 'relay', false);
+    assert.match(String(result), /Line 1 follows its timetable: set it to manual first/);
+    const after = await relayState(relay.port);
+    assert.equal(after.commands.length, before.commands.length, 'a command reached the relay');
+    assert.equal(after.on[0], true);
+  } finally {
+    fuxa.stop();
+    await relay.stop();
+  }
+});
+
+test('the control script takes manual control of a line and switches it', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    assert.match(String(await fuxa.run('_Control', 0, 'manual', true)), /Line 1 now takes manual commands/);
+    assert.equal((await relayState(relay.port)).modes[0], MANUAL);
+    assert.equal(await fuxa.tag('Line_1.Manual'), true);
+    // The script waits the 3 seconds the relay needs after a mode change, and finishes once the
+    // relay reports the change. The parameters may come as numbers, booleans or text.
+    assert.match(String(await fuxa.run('_Control', '0', 'relay', 'false')), /Line 1 is now off/);
+    assert.equal((await relayState(relay.port)).on[0], false);
+    assert.equal(await fuxa.tag('Line_1.Relay'), false);
+    assert.match(String(await fuxa.run('_Control', 0, '"relay"', 1)), /Line 1 is now on/);
+    assert.equal((await relayState(relay.port)).on[0], true);
+    assert.equal(await fuxa.tag('Line_1.Relay'), true);
+    assert.match(String(await fuxa.run('_Control', 0, 'manual', 'OFF')), /Line 1 follows its timetable again/);
+    assert.equal((await relayState(relay.port)).modes[0], 0);
+    assert.equal(await fuxa.tag('Line_1.Manual'), false);
+  } finally {
+    fuxa.stop();
+    await relay.stop();
+  }
+});
+
+test('the control script sends nothing when a parameter is wrong', { skip }, async () => {
+  const relay = await startRelay();
+  const fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}` });
+  try {
+    const before = (await relayState(relay.port)).commands.length;
+    assert.match(String(await fuxa.run('_Control', 4, 'relay', true)), /lineIndex must be 0 to 3/);
+    assert.match(String(await fuxa.run('_Control', '', 'relay', true)), /lineIndex must be 0 to 3/);
+    assert.match(String(await fuxa.run('_Control', 0, 'toggle', true)), /cmdType must be relay or manual/);
+    assert.match(String(await fuxa.run('_Control', 0, 'manual', 'maybe')), /state must be true or false/);
+    assert.equal((await relayState(relay.port)).commands.length, before);
+  } finally {
+    fuxa.stop();
+    await relay.stop();
+  }
+});
