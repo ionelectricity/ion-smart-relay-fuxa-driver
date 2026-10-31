@@ -313,7 +313,15 @@ test('the events script copies the relay events into the tags', { skip }, async 
       timetable: { 1: false }, // channel 1 follows its timetable, which now switches it off
     });
     const result = await fuxa.run('_Events_FFT');
-    assert.match(String(result), /^Events: monitor started, from the saved position\. Harmonics: /);
+    assert.match(String(result), /^Events: monitor started, from the saved position\. Harmonics: updated\.$/);
+    // Harmonics: the spectrum of each line, 51 values from the DC component to harmonic 50.
+    for (const n of [1, 2, 3, 4]) {
+      const voltage = JSON.parse(await fuxa.tag(`FFT.Line_${n}_V`));
+      const current = JSON.parse(await fuxa.tag(`FFT.Line_${n}_I`));
+      assert.equal(voltage.length, 51);
+      assert.equal(current.length, 51);
+      assert.ok(voltage[1] > 0.3 && voltage[1] < 0.4, `Line_${n} fundamental ${voltage[1]}`);
+    }
     // PQI_State shows the event's kind for 2 seconds: 2 is a dip.
     await waitFor(async () => (await fuxa.tag('Line_3.PQI_State')) === 2, 'the dip on Line_3');
     assert.equal(await fuxa.tag('Line_3.PQI_Value'), 175.5); // V

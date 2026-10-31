@@ -126,7 +126,7 @@ The events script fills in these tags as the relay logs its events:
 | `Events.LastPQI_Data` | The latest power-quality event, as JSON. Its fields include `kind`, `channel` (1 to 4), `voltage` in V, `duration` in seconds, and `start` and `time` as ISO 8601 times in UTC. The ion-lan package's [data model](https://github.com/ionelectricity/ion-lan/blob/main/docs/data-model.md#events) describes every field. |
 | `Events.LastSystem_Data` | The latest other event, as JSON: relays that switched (`relay_changed`), or the relay powering up or setting its clock (`device_event`) |
 | `Events.LastPQI_Index`, `Events.LastSystem_Index` | How far the events script has copied each of the relay's two event logs. When the script has to start again after an error, it carries on from there. FUXA sets them back to 0 when it restarts, and the script then copies the events from that time on. Events that the relay logged while FUXA was stopped stay in the relay's logs only. |
-| `FFT.Line_1_V` to `FFT.Line_4_V`, `FFT.Line_1_I` to `FFT.Line_4_I` | The harmonics of each line's voltage and current, as JSON, as the relay reports them. The events script reads them every 10 seconds, over plain HTTP only, so they stay empty while `Config_HTTPS` is `true`. |
+| `FFT.Line_1_V` to `FFT.Line_4_V`, `FFT.Line_1_I` to `FFT.Line_4_I` | The spectrum of each line's voltage and current, as a JSON list of 51 numbers: the DC component, then harmonics 1 to 50, so index 1 is the fundamental. They are magnitudes on the relay's own scale, from 0 to 1. Divide a harmonic by index 1 to get it as a share of the fundamental. The events script reads them every 10 seconds. |
 
 ## Switch a line from a view
 
@@ -160,6 +160,7 @@ These files replace the earlier ones in this repository. In FUXA 1.3.5, the earl
 - The scripts reach the relay through the ion-lan package, so they work over HTTPS, with the relay's passcode and with client certificates. They need the package on FUXA's server, and no longer use axios.
 - A switch finishes when the relay reports the line's new state, and the control script sends no switch to a line that follows its timetable, which the relay would ignore. Before, the script returned as soon as it had sent a command.
 - The control script checks its parameters and sends nothing when one is wrong. Before, `state` `false` typed in a view switched the line on, because the script took any text as true.
+- The `FFT.` tags hold 51 values each, the DC component then harmonics 1 to 50, also over HTTPS. A value of 1 or more, which the relay sends as a negative number, is corrected.
 - `Events.LastPQI_Data` and `Events.LastSystem_Data` hold the package's events as JSON, with channels from 1, voltages in V, durations in seconds and ISO 8601 times. Before, they held the relay's own records.
 - The events script copies every event as the relay logs it. Before, it copied one record from each log every 10 seconds, and interruptions left `PQI_State` at 0.
 - Views run the control script on a click. The earlier steps used a change event, which FUXA's views don't have.
