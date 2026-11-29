@@ -154,7 +154,9 @@ A line that follows its timetable ignores switch commands, so the control script
 
 ## Changes from earlier versions
 
-These files replace the earlier ones in this repository. In FUXA 1.3.5, the earlier ones did nothing. FUXA's server doesn't run devices of the type that the earlier device file used, so its tags had no values. And each script stopped at its first line, because FUXA's scripts can't load axios with `require()`. The device and the scripts keep their ids, so importing the new device file and running `add-scripts.js` replaces the earlier ones.
+Version 2.0.0 renames the files, the device (now `iON Smart Relay`, id `d_ion_smart_relay`) and the scripts (now `iON_Smart_Relay_Telemetry`, `iON_Smart_Relay_Events_FFT` and `iON_Smart_Relay_Control`), and gives them new ids. Importing them adds a new device and new scripts: delete the earlier device and scripts in FUXA's editor first.
+
+These files replace the earlier ones in this repository. In FUXA 1.3.5, the earlier ones did nothing. FUXA's server doesn't run devices of the type that the earlier device file used, so its tags had no values. And each script stopped at its first line, because FUXA's scripts can't load axios with `require()`.
 
 - The device now has the type of FUXA's own server device, whose tags FUXA's server keeps. It has five more tags for the relay's settings: `Config_Passcode`, `Config_HTTPS`, `Config_CA_File`, `Config_Client_Cert_File` and `Config_Client_Key_File`.
 - The scripts reach the relay through the ion-lan package, so they work over HTTPS, with the relay's passcode and with client certificates. They need the package on FUXA's server, and no longer use axios.

@@ -1,7 +1,7 @@
 [
   {
-    "id": "d_hanbreaker",
-    "name": "HANbreaker",
+    "id": "d_ion_smart_relay",
+    "name": "iON Smart Relay",
     "enabled": true,
     "type": "FuxaServer",
     "polling": 1000,
