@@ -8,6 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "build": "node build.js",
+    "test": "node build.js --check && node --test test/*.test.js"
   }
 }
