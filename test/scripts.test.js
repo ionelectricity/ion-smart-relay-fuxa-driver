@@ -17,94 +17,17 @@
 //   ION_LAN_SIMULATOR=/path/to/ion-lan/simulator/ion_sim.py node --test test/scripts.test.js
 
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const { once } = require('node:events');
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const readline = require('node:readline');
 const { test } = require('node:test');
+const support = require('./support');
 
+const { ALLOWED_REQUESTS, control, relayState, request, sleep, waitFor } = support;
 const ROOT = path.join(__dirname, '..');
 const SIMULATOR = process.env.ION_LAN_SIMULATOR;
 const skip = SIMULATOR ? false : 'ION_LAN_SIMULATOR names no simulator script';
-
-// The requests the drivers may send the relay: SPEC section 2. Everything else, such as the old
-// command routes, grouping, settings and firmware updates, stays out.
-const ALLOWED_REQUESTS = new Set([
-  'GET /api/deviceInfo', 'POST /api/readInfo', 'POST /api/readFile', 'GET /api/relays/groups',
-  'GET /api/relays', 'PATCH /api/relays', 'GET /api/relays/modes', 'PATCH /api/relays/modes',
-]);
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Start a simulated relay on a free local port. Resolves to { port, stop() }. */
-function startRelay(extraArgs = []) {
-  return new Promise((resolve, reject) => {
-    const args = [SIMULATOR, 'relay', '--refresh', '0.5', '--apply-delay', '0.2', ...extraArgs];
-    const child = spawn(process.env.PYTHON || 'python3', args, { stdio: ['ignore', 'pipe', 'inherit'] });
-    child.once('error', reject);
-    child.once('exit', (code) => reject(new Error(`the simulator stopped with exit code ${code}`)));
-    readline.createInterface({ input: child.stdout }).once('line', (line) => {
-      let port;
-      try {
-        ({ port } = JSON.parse(line));
-      } catch {
-        child.kill();
-        reject(new Error(`the simulator didn't start: ${line}`));
-        return;
-      }
-      const stop = async () => {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = once(child, 'exit');
-          child.kill();
-          await exited;
-        }
-      };
-      resolve({ port, stop });
-    });
-  });
-}
-
-/** Send the simulated relay a request: its test interface, or its API as another app would. */
-function request(port, method, pathname, body) {
-  return new Promise((resolve, reject) => {
-    const data = body === undefined ? '' : JSON.stringify(body);
-    const headers = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) };
-    const options = { host: '127.0.0.1', port, method, path: pathname, headers, agent: false };
-    const req = http.request(options, (answer) => {
-      let text = '';
-      answer.setEncoding('utf8');
-      answer.on('data', (chunk) => { text += chunk; });
-      answer.once('end', () => resolve({ status: answer.statusCode, body: text ? JSON.parse(text) : null }));
-    });
-    req.once('error', reject);
-    req.end(data);
-  });
-}
-
-/** Drive the simulated relay through its test interface. */
-async function control(port, actions) {
-  const answer = await request(port, 'POST', '/__sim/control', actions);
-  if (answer.status !== 200) throw new Error(`HTTP ${answer.status}`);
-}
-
-/** The simulated relay's state, as its test interface reports it. */
-async function relayState(port) {
-  return (await request(port, 'GET', '/__sim/state')).body;
-}
-
-/** Wait until check() returns something truthy, and return that. */
-async function waitFor(check, what, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(100);
-  }
-}
+const startRelay = (args) => support.startRelay(SIMULATOR, args);
 
 // How FUXA converts a value to a tag's type: parseValue in server/runtime/devices/device-utils.js,
 // and the same rules in _parseValue in server/runtime/devices/fuxaserver/index.js (FUXA 1.3.5).
