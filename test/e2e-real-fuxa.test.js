@@ -34,7 +34,7 @@ const { ALLOWED_REQUESTS, control, relayState, request, sleep, startRelay, waitF
 const { device, tagId } = require('../src/device');
 
 const ROOT = path.join(__dirname, '..');
-const FUXA_DIR = process.env.FUXA_DIR;
+const FUXA_DIR = process.env.FUXA_DIR && path.resolve(process.env.FUXA_DIR);
 const SIMULATOR = process.env.ION_LAN_SIMULATOR;
 const skip = !FUXA_DIR ? 'FUXA_DIR names no FUXA server folder'
   : !SIMULATOR ? 'ION_LAN_SIMULATOR names no simulator script' : false;

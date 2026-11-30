@@ -20,6 +20,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const support = require('./support');
 
@@ -138,14 +139,14 @@ function startFuxa(inits = {}) {
  * whose Config_IP points at it (more init values in `inits`). Then check that the scripts named
  * only tags the device file has, and sent only the requests the drivers may send.
  */
-async function withRelay({ args = [], inits = {} }, body) {
+async function withRelay({ args = [], inits = {}, tls }, body) {
   const relay = await startRelay(args);
   let fuxa;
   let requests;
   try {
     fuxa = startFuxa({ Config_IP: `127.0.0.1:${relay.port}`, ...inits });
     await body({ relay, fuxa });
-    requests = Object.keys((await relayState(relay.port)).requests);
+    requests = Object.keys((await relayState(relay.port, tls)).requests);
   } finally {
     await fuxa?.stop();
     await relay.stop();
@@ -422,6 +423,48 @@ test('the telemetry script reports a relay it cannot reach, and one that is stil
     assert.deepEqual(await fuxa.tags('Device.', ['Online', 'Status']), { Online: false, Status: 'IP not set' });
     assert.equal(await fuxa.run('_Control', 1, 'on'), 'IP not set. Nothing was sent.');
   });
+});
+
+/** Throwaway certificates from ion-lan's simulator/make_certs.py in a new folder, or null when it can't make them. */
+function makeCerts() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuxa-certs-'));
+  const made = spawnSync(process.env.PYTHON || 'python3', [path.join(path.dirname(SIMULATOR), 'make_certs.py'), dir], { encoding: 'utf8' });
+  if (made.status === 0) return dir;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return null;
+}
+
+test('the scripts reach a relay over HTTPS, with its passcode and a client certificate', { skip }, async (t) => {
+  const certs = makeCerts();
+  if (!certs) {
+    t.skip("make_certs.py needs the openssl command or Python's cryptography package (set PYTHON)");
+    return;
+  }
+  const file = (name) => path.join(certs, name);
+  const tls = { ca: file('ca.pem'), cert: file('client.pem'), key: file('client.key') };
+  // A relay on HTTPS only, which asks for its passcode and for a client certificate (mTLS).
+  const args = ['--passcode', '01234567', '--cert', file('server.pem'), '--key', file('server.key'), '--client-ca', file('ca.pem')];
+  const inits = {
+    Config_Passcode: '01234567', Config_HTTPS: 'true', Config_CA_File: tls.ca, Config_Client_Cert_File: tls.cert, Config_Client_Key_File: tls.key,
+  };
+  try {
+    await withRelay({ args, inits, tls }, async ({ fuxa }) => {
+      assert.equal(await fuxa.run('_Telemetry'), 'Telemetry updated');
+      assert.equal(await fuxa.tag('Device.Online'), true);
+      assert.equal(await fuxa.run('_Control', 1, 'manual_override'), 'Group 1 is now in manual override.');
+      assert.match(await fuxa.run('_Events_FFT'), /^Events: monitor started, with the events from now on\. Harmonics: updated\.$/);
+    });
+    await withRelay({ args, inits: { ...inits, Config_Passcode: '76543210' }, tls }, async ({ fuxa }) => {
+      const result = await fuxa.run('_Telemetry');
+      assert.match(result, /^Error: .*passcode/i);
+      assert.deepEqual(await fuxa.tags('Device.', ['Online', 'Status']), { Online: false, Status: result });
+    });
+    await withRelay({ args, inits: { ...inits, Config_Client_Cert_File: '', Config_Client_Key_File: '' }, tls }, async ({ fuxa }) => {
+      assert.match(await fuxa.run('_Telemetry'), /^Error: .*certificate/i);
+    });
+  } finally {
+    fs.rmSync(certs, { recursive: true, force: true });
+  }
 });
 
 test('the events script copies the relay events into the tags', { skip }, async () => {
