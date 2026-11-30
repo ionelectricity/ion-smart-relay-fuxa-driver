@@ -11,6 +11,7 @@
 // After changing src/, run `npm run build` and commit the two files with the change.
 // `node build.js --check` fails when they differ from what the sources give; so does npm test.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { device, sections } = require('./src/device');
@@ -44,12 +45,27 @@ const SCRIPTS = [
 ];
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const PARTS_DIR = path.join(__dirname, 'src', 'scripts');
+
+/**
+ * The version and a hash of every part: what the scripts keep in BUILD. What a script leaves
+ * running in FUXA, such as the events script's monitor, carries it, so that scripts of another
+ * build replace it instead of using it.
+ */
+function build() {
+  const hash = crypto.createHash('sha256');
+  for (const name of fs.readdirSync(PARTS_DIR).filter((file) => file.endsWith('.js')).sort()) {
+    hash.update(`${name}\n${fs.readFileSync(path.join(PARTS_DIR, name), 'utf8')}\n`);
+  }
+  return `${version}+${hash.digest('hex').slice(0, 10)}`;
+}
 
 /** The scripts file's content: a list of FUXA scripts, as FUXA's editor saves them. */
 function scripts() {
+  const header = `// iON Smart Relay for FUXA ${version}\nconst BUILD = '${build()}';`;
   return SCRIPTS.map((script) => {
-    const parts = script.parts.map((part) => fs.readFileSync(path.join(__dirname, 'src', 'scripts', `${part}.js`), 'utf8').trimEnd());
-    const code = [`// iON Smart Relay for FUXA ${version}`, ...parts].join('\n\n');
+    const parts = script.parts.map((part) => fs.readFileSync(path.join(PARTS_DIR, `${part}.js`), 'utf8').trimEnd());
+    const code = [header, ...parts].join('\n\n');
     try {
       // Compiles the code the way FUXA does, as the body of an async function, without running it.
       new AsyncFunction(...script.parameters, code); // eslint-disable-line no-new

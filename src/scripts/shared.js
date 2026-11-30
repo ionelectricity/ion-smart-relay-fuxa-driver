@@ -1,19 +1,27 @@
-// FUXA compiles its scripts in a way that lets a plain require() find packages only in Node's
-// global folders. So this loads the ion-lan package from FUXA's server folder, where the README
-// says to install it.
-let lan;
-try {
-    lan = require('module').createRequire(__filename)('@ionelectricity/lan');
-} catch (e) {
-    return "Can't load @ionelectricity/lan. Install it in FUXA's server folder: " + e.message.split('\n')[0];
-}
-if (typeof lan.SmartRelay.prototype.readGroups !== 'function') {
-    return `These scripts need @ionelectricity/lan 0.2.0 or newer, and FUXA's server has ${lan.version || 'an older one'}. Install the newer one, then restart FUXA.`;
-}
-const { SmartRelay } = lan;
 const DEVICE = 'iON Smart Relay';
 const getTag = async (name) => { const id = await $getTagId(name, DEVICE); return id ? await $getTag(id) : null; };
 const setTag = async (name, value) => { const id = await $getTagId(name, DEVICE); if (id) await $setTag(id, value); };
+
+// FUXA compiles its scripts in a way that lets a plain require() find packages only in Node's
+// global folders. So this loads the ion-lan package from FUXA's server folder, where the README
+// says to install it. When that fails, Device.Status says why.
+let lan;
+let failure = null;
+try {
+    lan = require('module').createRequire(__filename)('@ionelectricity/lan');
+} catch (e) {
+    failure = "Can't load @ionelectricity/lan. Install it in FUXA's server folder: " + e.message.split('\n')[0];
+}
+if (!failure && typeof lan.SmartRelay?.prototype?.readGroups !== 'function') {
+    failure = `These scripts need @ionelectricity/lan 0.2.0 or newer, and FUXA's server has ${lan.version || 'an older one'}. ` +
+        'Install the newer one, then restart FUXA.';
+}
+if (failure) {
+    await setTag('Device.Online', false);
+    await setTag('Device.Status', failure);
+    return failure;
+}
+const { SmartRelay } = lan;
 
 // The scripts share one connection per relay, so the relay gets one request at a time.
 async function relayFromSettings() {

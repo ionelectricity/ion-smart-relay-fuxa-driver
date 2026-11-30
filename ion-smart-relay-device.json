@@ -17,6 +17,7 @@
       "t_device_online": { "id": "t_device_online", "name": "Device.Online", "type": "boolean", "description": "true while the telemetry script reads the relay", "daq": { "enabled": false, "interval": 60 } },
       "t_device_stale": { "id": "t_device_stale", "name": "Device.Stale", "type": "boolean", "description": "true when the relay's measurements are more than 30 s old", "daq": { "enabled": false, "interval": 60 } },
       "t_device_status": { "id": "t_device_status", "name": "Device.Status", "type": "string", "description": "OK, or why the telemetry script's last reading failed", "daq": { "enabled": false, "interval": 60 } },
+      "t_device_lastcommand": { "id": "t_device_lastcommand", "name": "Device.LastCommand", "type": "string", "description": "The control script's last answer, after the time on FUXA's server", "daq": { "enabled": false, "interval": 60 } },
 
       "t_events_lastpqi_index": { "id": "t_events_lastpqi_index", "name": "Events.LastPQI_Index", "type": "number", "init": "0", "description": "Next record to copy from the power-quality log", "daq": { "enabled": false, "interval": 60 } },
       "t_events_lastpqi_data": { "id": "t_events_lastpqi_data", "name": "Events.LastPQI_Data", "type": "string", "description": "The latest power-quality event, as JSON", "daq": { "enabled": false, "interval": 60 } },

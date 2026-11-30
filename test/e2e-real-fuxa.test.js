@@ -199,7 +199,7 @@ test('the files work in a real FUXA', { skip, timeout: 300000 }, async (t) => {
     await step('control: a group switches only in manual override', async () => {
       assert.equal(
         await runControl(port, '1', 'off'),
-        'Group 1 (schedule) takes on and off only in manual override. Set it to manual_override first. Nothing was sent.',
+        "Group 1 (schedule) doesn't take on or off in this mode: set it to manual_override first. Nothing was sent.",
       );
       assert.deepEqual((await relayState(relay.port)).commands, []);
       assert.equal(await runControl(port, '1', 'manual_override'), 'Group 1 is now in manual override.');
@@ -217,7 +217,35 @@ test('the files work in a real FUXA', { skip, timeout: 300000 }, async (t) => {
       );
       assert.equal(await runControl(port, '1', 'schedule'), 'Group 1 now follows its schedule.');
       assert.equal((await relayState(relay.port)).modes.group_1, 'schedule');
+      // A button with two events: FUXA's client sends both runs at once, and they run in turn.
+      const both = await Promise.all([runControl(port, '2', 'manual_override'), runControl(port, '2', 'on')]);
+      assert.deepEqual(both, ['Group 2 is now in manual override.', 'Group 2 is now on.']);
+      assert.equal((await relayState(relay.port)).on[3], true);
       await waitFor(async () => (await tag(port, 'Events.LastSystem_Data')).includes('relay_changed'), 'a relay change copied', 30000, 500);
+    });
+
+    await step("the script editor's Test panel runs the scripts", async () => {
+      // What the editor's Test panel posts: the script with its code and the panel's parameter
+      // values, and test true. FUXA compiles it apart, with a console that only has log.
+      const testRun = async (script, values = []) => {
+        const parameters = script.parameters.map((p, i) => ({ name: p.name, type: p.type, value: values[i] ?? null }));
+        const posted = { id: script.id, name: script.name, code: script.code, sync: false, parameters, mode: script.mode, test: true, outputId: script.id };
+        const answer = await request(port, 'POST', '/api/runscript', { params: { script: posted, toLogEvent: false } });
+        assert.equal(answer.status, 200, `runscript: ${JSON.stringify(answer.body)}`);
+        return answer.body;
+      };
+      const byEnding = (ending) => SCRIPTS.find((script) => script.name.endsWith(ending));
+      // A run that meets the scheduled one under way stops, and says so.
+      const telemetry = new Set();
+      await waitFor(async () => {
+        const result = await testRun(byEnding('_Telemetry'));
+        telemetry.add(result);
+        return result === 'Telemetry updated';
+      }, 'a test run of the telemetry script', 20000, 200);
+      assert.deepEqual([...telemetry].filter((r) => r !== 'Telemetry updated' && r !== 'The last reading is still running'), []);
+      assert.match(await testRun(byEnding('_Events_FFT')), /^Events: copied as they happen\. Harmonics: updated\.$/);
+      assert.equal(await testRun(CONTROL, ['4', 'on']), "Group 4 has no channels, so it doesn't exist. The relay's groups: 1, 2. Nothing was sent.");
+      assert.match(await tag(port, 'Device.LastCommand'), /^\d\d:\d\d:\d\d Group 4 has no channels/);
     });
 
     await step('a locked group, and its release', async () => {

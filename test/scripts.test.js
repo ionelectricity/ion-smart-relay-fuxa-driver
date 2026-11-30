@@ -66,17 +66,21 @@ function compileScripts(scripts, serverDir) {
   return compiled.exports;
 }
 
+const ION_LAN_PACKAGE = SIMULATOR && path.resolve(path.dirname(SIMULATOR), '..', 'js');
+
 /**
  * A stand-in for FUXA's server, with the device file's tags and the scripts file's scripts.
  * `inits` replaces tags' init values by tag name, as a user does in the device file before importing.
+ * `packageDir` is the ion-lan package that FUXA's server has (null for none): by default, the one
+ * in the ion-lan repository, next to the simulator.
  */
-function startFuxa(inits = {}) {
+function startFuxa(inits = {}, { packageDir = ION_LAN_PACKAGE } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuxa-'));
   fs.mkdirSync(path.join(dir, 'runtime', 'scripts'), { recursive: true });
-  // The ion-lan package, installed in the server folder as the README says: here, a link to the
-  // package in the ion-lan repository, next to the simulator.
-  fs.mkdirSync(path.join(dir, 'node_modules', '@ionelectricity'), { recursive: true });
-  fs.symlinkSync(path.resolve(path.dirname(SIMULATOR), '..', 'js'), path.join(dir, 'node_modules', '@ionelectricity', 'lan'), 'dir');
+  // The package, installed in the server folder as the README says: here, a link to it.
+  const link = path.join(dir, 'node_modules', '@ionelectricity', 'lan');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  if (packageDir) fs.symlinkSync(packageDir, link, 'dir');
 
   // FUXA's server runs only devices of its server type, which hold their tags' values. A tag
   // starts at its init value, converted to its type, or at false, 0 or ''. For a device of any
@@ -106,12 +110,16 @@ function startFuxa(inits = {}) {
   };
 
   const globalsBefore = new Set(Object.keys(global));
-  const scripts = compileScripts(JSON.parse(fs.readFileSync(SCRIPTS_FILE, 'utf8')), dir);
+  const list = JSON.parse(fs.readFileSync(SCRIPTS_FILE, 'utf8'));
+  const scripts = compileScripts(list, dir);
   const deviceName = devices[0].name;
+  const find = (compiled, ending) => compiled[Object.keys(compiled).find((name) => name.endsWith(ending))];
   return {
     unknownTags,
     /** Run the script whose name ends with `ending`, with these parameters. */
-    run: (ending, ...params) => scripts[Object.keys(scripts).find((name) => name.endsWith(ending))](...params),
+    run: (ending, ...params) => find(scripts, ending)(...params),
+    /** Run that script as other scripts would: compiled from its code after `edit`, as FUXA does after add-scripts.js. */
+    runEdited: (edit, ending, ...params) => find(compileScripts(list.map((s) => ({ ...s, code: edit(s.code) })), dir), ending)(...params),
     /** A tag's value, by tag name: null when FUXA holds none. */
     tag: (name) => global.$getTag(global.$getTagId(name, deviceName)),
     /** Several tags' values, by the end of their names: tags('Group_1.', ['Mode', 'Locked']). */
@@ -128,7 +136,7 @@ function startFuxa(inits = {}) {
       for (const relay of new Set(entries.map((entry) => entry?.relay).filter(Boolean))) relay.close();
       for (const key of kept) Reflect.deleteProperty(global, key);
       // Remove the link first, so that removing the folder can't reach the package it points to.
-      fs.unlinkSync(path.join(dir, 'node_modules', '@ionelectricity', 'lan'));
+      if (packageDir) fs.unlinkSync(link);
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
@@ -241,7 +249,7 @@ test('the control script switches a group only in manual override', { skip }, as
     // Group 1 starts on its schedule, which ignores switch commands: nothing goes to the relay.
     assert.equal(
       await fuxa.run('_Control', 1, 'off'),
-      'Group 1 (schedule) takes on and off only in manual override. Set it to manual_override first. Nothing was sent.',
+      "Group 1 (schedule) doesn't take on or off in this mode: set it to manual_override first. Nothing was sent.",
     );
     assert.deepEqual(await commands(relay.port), []);
     assert.equal((await relayState(relay.port)).on[0], true);
@@ -277,7 +285,7 @@ test('the control script switches a group only in manual override', { skip }, as
 
 test('the control script takes all for every group', { skip }, async () => {
   await withRelay({ args: ['--groups', '1,1,2,2'] }, async ({ relay, fuxa }) => {
-    assert.equal(await fuxa.run('_Control', 'all', 'on'), 'Groups 1 (schedule) and 2 (schedule) take on and off only in manual override. Set them to manual_override first. Nothing was sent.');
+    assert.equal(await fuxa.run('_Control', 'all', 'on'), "Groups 1 (schedule) and 2 (schedule) don't take on or off in these modes: set them to manual_override first. Nothing was sent.");
     assert.equal(await fuxa.run('_Control', 'ALL', 'manual_override'), 'Every group is now in manual override.');
     assert.equal(await fuxa.run('_Control', 'all', 'off'), 'Every group is now off.');
     assert.deepEqual((await relayState(relay.port)).on, [false, false, false, false]);
@@ -305,7 +313,7 @@ test('the control script sets demand management, and refuses to switch a managed
     const before = (await commands(relay.port)).length;
     assert.equal(
       await fuxa.run('_Control', 2, 'on'),
-      'Group 2 (managed, demandcontrol) takes on and off only in manual override. Set it to manual_override first. Nothing was sent.',
+      "Group 2 (managed, demandcontrol) doesn't take on or off in this mode: set it to manual_override first. Nothing was sent.",
     );
     assert.equal((await commands(relay.port)).length, before);
     assert.equal(await fuxa.run('_Control', 2, 'manual-override'), 'Group 2 is now in manual override.');
@@ -356,19 +364,72 @@ test('a locked group shows its lock, and only release releases it', { skip }, as
   });
 });
 
-test('the control script waits for a mode change that another app started', { skip }, async () => {
+test('the control script refuses a group whose mode another app is changing', { skip }, async () => {
   await withRelay({}, async ({ relay, fuxa }) => {
     // Another app asks for demand management, and the relay's measuring chip doesn't get there yet.
     await control(relay.port, { stuck: [1] });
     assert.equal((await request(relay.port, 'PATCH', '/api/relays/modes', { group_1: 'managed' })).status, 202);
-    assert.equal(
-      await fuxa.run('_Control', 1, 'on'),
-      'Group 1 (schedule) is changing mode. Try again in a few seconds. Nothing was sent.',
-    );
+    const changing = 'Group 1 (schedule to managed) is still changing mode. Try again in a few seconds. Nothing was sent.';
+    assert.equal(await fuxa.run('_Control', 1, 'on'), changing);
+    // The relay would refuse another mode until the change is done (409).
+    assert.equal(await fuxa.run('_Control', 1, 'schedule'), changing);
     await fuxa.run('_Telemetry');
     assert.deepEqual(await fuxa.tags('Group_1.', ['Mode', 'ModePending']), { Mode: 'schedule', ModePending: 'managed' });
     assert.equal((await commands(relay.port)).length, 1); // only the other app's
   });
+});
+
+test('the control script refuses a switch while an earlier command still moves the relays the other way', { skip }, async () => {
+  await withRelay({}, async ({ relay, fuxa }) => {
+    assert.equal(await fuxa.run('_Control', 1, 'manual_override'), 'Group 1 is now in manual override.');
+    // Another app switches group 1 off, and the measuring chip doesn't get there yet.
+    await control(relay.port, { stuck: [1] });
+    assert.equal((await request(relay.port, 'PATCH', '/api/relays', { desired: { group_1: false } })).status, 202);
+    assert.equal(
+      await fuxa.run('_Control', 1, 'on'),
+      'Group 1 (manual_override) is still carrying out an earlier command to switch off. Try again in a few seconds. Nothing was sent.',
+    );
+    await fuxa.run('_Telemetry');
+    assert.deepEqual(await fuxa.tags('Group_1.', ['Relay', 'Pending']), { Relay: true, Pending: 'off' });
+    assert.equal((await commands(relay.port)).length, 2); // the mode change, and the other app's switch
+  });
+});
+
+test('control runs that come together run one after the other, and Device.LastCommand shows the last', { skip }, async () => {
+  await withRelay({}, async ({ relay, fuxa }) => {
+    // A button with two events, manual_override and then off: FUXA starts both runs at once.
+    const results = await Promise.all([fuxa.run('_Control', 1, 'manual_override'), fuxa.run('_Control', 1, 'off')]);
+    assert.deepEqual(results, ['Group 1 is now in manual override.', 'Group 1 is now off.']);
+    assert.equal((await relayState(relay.port)).on[0], false);
+    assert.match(await fuxa.tag('Device.LastCommand'), /^\d\d:\d\d:\d\d Group 1 is now off\.$/);
+    assert.equal(await fuxa.run('_Control', 9, 'off'), 'The parameter group must be 1 to 4, or all; it was 9. Nothing was sent.');
+    assert.match(await fuxa.tag('Device.LastCommand'), /^\d\d:\d\d:\d\d The parameter group must be 1 to 4/);
+  });
+});
+
+test('a script that cannot load the package says why in Device.Status', { skip }, async () => {
+  const fuxa = startFuxa({ Config_IP: '127.0.0.1:1' }, { packageDir: null });
+  try {
+    const result = await fuxa.run('_Telemetry');
+    assert.match(result, /^Can't load @ionelectricity\/lan\. Install it in FUXA's server folder: Cannot find module/);
+    assert.deepEqual(await fuxa.tags('Device.', ['Online', 'Status']), { Online: false, Status: result });
+    assert.equal(await fuxa.run('_Control', 1, 'on'), result);
+  } finally {
+    await fuxa.stop();
+  }
+  // A package from before relay groups, still loaded because FUXA wasn't restarted after an update.
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'ion-lan-old-'));
+  fs.writeFileSync(path.join(old, 'package.json'), JSON.stringify({ name: '@ionelectricity/lan', version: '0.1.0', main: 'index.js' }));
+  fs.writeFileSync(path.join(old, 'index.js'), 'class SmartRelay { read() {} }\nmodule.exports = { SmartRelay, version: \'0.1.0\' };\n');
+  const stale = startFuxa({ Config_IP: '127.0.0.1:1' }, { packageDir: old });
+  try {
+    const result = await stale.run('_Events_FFT');
+    assert.equal(result, "These scripts need @ionelectricity/lan 0.2.0 or newer, and FUXA's server has 0.1.0. Install the newer one, then restart FUXA.");
+    assert.deepEqual(await stale.tags('Device.', ['Online', 'Status']), { Online: false, Status: result });
+  } finally {
+    await stale.stop();
+    fs.rmSync(old, { recursive: true, force: true });
+  }
 });
 
 test('the control script reports a switch the relay does not carry out in time', { skip }, async () => {
@@ -377,7 +438,7 @@ test('the control script reports a switch the relay does not carry out in time',
     await control(relay.port, { stuck: [1] }); // the measuring chip ignores the commands for group 1
     assert.equal(
       await fuxa.run('_Control', 1, 'off'),
-      "The relay didn't report the change of group 1 in time. It keeps the command, and may still carry it out.",
+      "The relay didn't report the switch of group 1 in time. It keeps the command, and may still carry it out.",
     );
   });
 });
@@ -465,6 +526,24 @@ test('the scripts reach a relay over HTTPS, with its passcode and a client certi
   } finally {
     fs.rmSync(certs, { recursive: true, force: true });
   }
+});
+
+test('the events script replaces a monitor that other scripts started', { skip }, async () => {
+  await withRelay({}, async ({ relay, fuxa }) => {
+    // Scripts of another build started the monitor, as before add-scripts.js installed these:
+    // FUXA keeps it running when it reloads its scripts.
+    const older = (code) => code.replace(/^const BUILD = '[^']*';$/m, "const BUILD = '1.9.0+older';");
+    assert.match(await fuxa.runEdited(older, '_Events_FFT'), /^Events: monitor started, with the events from now on\./);
+    assert.match(await fuxa.runEdited(older, '_Events_FFT'), /^Events: copied as they happen\./);
+    assert.match(
+      await fuxa.run('_Events_FFT'),
+      /^Events: monitor started in place of one that other scripts started, with the events from now on\./,
+    );
+    assert.match(await fuxa.run('_Events_FFT'), /^Events: copied as they happen\./);
+    await sleep(1500); // the new monitor's first check sets where "now" is
+    await control(relay.port, { pq_event: { channel: 2, type: 'SWELL', duration: 40, value: 253.1, dvss: 2 } });
+    await waitFor(async () => (await fuxa.tag('Channel_2.PQI_Value')) === 253.1, 'the swell, copied by the new monitor');
+  });
 });
 
 test('the events script copies the relay events into the tags', { skip }, async () => {

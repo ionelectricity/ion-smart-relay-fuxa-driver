@@ -29,18 +29,24 @@ async function copyEvent(entry, event) {
     await setTag('Events.LastPQI_Index', event.cursor.powerQuality);
 }
 
+// A monitor keeps running when FUXA reloads its scripts, and copies the events with the code and
+// the tags of the scripts that started it. So scripts of another build, or for another device,
+// replace it, as after add-scripts.js installs a newer version.
+const OWNER = `${DEVICE} ${BUILD}`;
+
 async function monitorEvents(relay) {
     const address = String(await getTag('Config_IP'));
     const monitors = global.ionLanMonitors || (global.ionLanMonitors = new Map());
     const current = monitors.get(address);
-    if (current && current.relay === relay && !current.error) return 'copied as they happen';
-    const after = current && current.error ? ` after it stopped (${current.error})` : '';
+    if (current && current.relay === relay && current.owner === OWNER && !current.error) return 'copied as they happen';
+    const after = current && current.error ? ` after it stopped (${current.error})`
+        : current && current.owner !== OWNER ? ' in place of one that other scripts started' : '';
     if (current) await current.stop();
     // FUXA starts the index tags at 0, so above 0 they say where the copy stopped while FUXA ran.
     const system = Number(await getTag('Events.LastSystem_Index')) || 0;
     const powerQuality = Number(await getTag('Events.LastPQI_Index')) || 0;
     const start = system > 0 || powerQuality > 0 ? { system, powerQuality } : undefined;
-    const entry = { relay, error: null, timers: new Map(), copying: Promise.resolve() };
+    const entry = { relay, owner: OWNER, error: null, timers: new Map(), copying: Promise.resolve() };
     entry.monitor = relay.monitor({ readings: false, start, intervalSeconds: 3 });
     entry.monitor.on('event', (event) => {
         // console.log only: in FUXA's script editor, a test run's console has nothing else.

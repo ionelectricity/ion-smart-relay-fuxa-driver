@@ -26,6 +26,7 @@ const DEVICE = [
   ['Device.Online', 'boolean', 'true while the telemetry script reads the relay'],
   ['Device.Stale', 'boolean', "true when the relay's measurements are more than 30 s old"],
   ['Device.Status', 'string', "OK, or why the telemetry script's last reading failed"],
+  ['Device.LastCommand', 'string', "The control script's last answer, after the time on FUXA's server"],
 ];
 
 const EVENTS = [
