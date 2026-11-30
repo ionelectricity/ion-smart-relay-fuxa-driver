@@ -74,7 +74,7 @@ cd ion-lan/js && npm install && npm pack
 
 Then give that file's path in place of `@ionelectricity/lan` in the commands above. For Docker, copy the file next to your `Dockerfile`, add the line `COPY ionelectricity-lan-0.2.0.tgz /tmp/` before the `RUN` line, and install `/tmp/ionelectricity-lan-0.2.0.tgz`. (Once ion-lan's branch is merged, leave out `-b marathon/pip-npm-drivers`.)
 
-A script that can't load the package returns a message that starts with "Can't load @ionelectricity/lan", and one that finds an older version says so. After you install a newer version of the package, restart FUXA, because Node.js keeps the version it loaded first.
+A script that can't load the package writes why into the tag `Device.Status`: a message that starts with "Can't load @ionelectricity/lan", or one that names the older version it found. After you install a newer version of the package, restart FUXA, because Node.js keeps the version it loaded first.
 
 ## Set up the device
 
@@ -164,7 +164,7 @@ Each of the four possible relay groups has these tags, named from `Group_1.` to 
 | `Locked` | `true` while the group is locked: in `fault` or `local_control` |
 | `Switchable` | `true` while the group takes on and off: in `manual_override` or `schedule_override` |
 
-When an installer regroups the channels while FUXA runs, the tags follow at the next reading, and FUXA's server prints one line to its log, such as `iON Smart Relay: the relay groups changed. Now Group 1: channels 1, 2; Group 2: channels 3, 4.` A channel moved between two groups that both stay shows in its new group within a minute.
+When an installer regroups the channels while FUXA runs, the tags follow at the next reading, and FUXA's server prints one line on its console output (the terminal, the service's journal or `docker logs`), such as `iON Smart Relay: the relay groups changed. Now Group 1: channels 1, 2; Group 2: channels 3, 4.` A channel moved between two groups that both stay shows in its new group within a minute.
 
 ### The relay and its events
 
@@ -173,6 +173,7 @@ When an installer regroups the channels while FUXA runs, the tags follow at the 
 | `Device.Online` | `true` while the telemetry script reads the relay. An alarm on it tells you when FUXA loses the relay. |
 | `Device.Stale` | `true` when the relay's measurements are more than 30 seconds old, which points to a fault inside the relay |
 | `Device.Status` | `OK`, or why the last reading failed, such as `Error: …` or `IP not set` |
+| `Device.LastCommand` | What the control script answered last, after the time on FUXA's server, such as `14:02:31 Group 1 is now off.` A view can show it, since FUXA's views don't show what a script returns. |
 | `Events.LastPQI_Data` | The latest power-quality event, as JSON. Its fields include `kind`, `channel` (1 to 4), `voltage` in V, `duration` in seconds, and `start` and `time` as ISO 8601 times in UTC. The ion-lan package's [data model](https://github.com/ionelectricity/ion-lan/blob/main/docs/data-model.md#events) describes every field. |
 | `Events.LastSystem_Data` | The latest other event, as JSON: relays that switched (`relay_changed`), or the relay powering up or setting its clock (`device_event`) |
 | `Events.LastPQI_Index`, `Events.LastSystem_Index` | How far the events script has copied each of the relay's two event logs. When the script has to start again after an error, it carries on from there. FUXA sets them back to 0 when it restarts, and the script then copies the events from that time on. Events that the relay logged while FUXA was stopped stay in the relay's logs only. |
@@ -186,15 +187,17 @@ The control script switches a relay group, sets its mode or releases it, when a 
 | `group` | The group, `1` to `4`, or `all` for every group the relay has |
 | `command` | `on` or `off` to switch the group; `schedule`, `manual_override` or `managed` to set its mode; `release` to release a locked group |
 
-A group takes on and off only in manual override. For example, to switch group 1 with an On and an Off button:
+The control script switches a group only in manual override (or in a schedule override, which other apps can start on firmware built for it). For example, to switch group 1 with an On and an Off button:
 
 1. In a view, add a button. Open its settings. On its **Events** tab, add an event of the **Type** **Click**, choose the **Action** **Run Script**, and choose the control script.
 2. Give the script's parameters these values: `group` `1` and `command` `manual_override`. This button gives group 1 to your commands.
 3. Add an On button and an Off button the same way, with `command` `on` and `off`.
 4. Add a button with `command` `schedule`, to give the group back to its schedule. One with `managed` gives it to the relay's demand management.
-5. To show the group's state, bind widgets that display a value to the device's `Group_1.Relay`, `Group_1.Mode` and `Group_1.ModeCause` tags, and use `Group_1.Name` as the label.
+5. To show the group's state, bind widgets that display a value to the device's `Group_1.Relay`, `Group_1.Mode` and `Group_1.ModeCause` tags, and use `Group_1.Name` as the label. Bind one to `Device.LastCommand` too, to show what the control script did.
 
-The control script checks the groups before it sends anything, and sends nothing when the command can't work: a group that doesn't exist, on and off for a group in another mode than manual override, or a group whose mode is still changing.
+The control script checks the groups before it sends anything, and sends nothing when the command can't work: a group that doesn't exist; a locked group, except for `release`; `on` or `off` for a group that doesn't take them in its mode, or that an earlier command still moves the other way; a command for a group whose mode is still changing to another one.
+
+Runs that come together, such as the two events of a button that runs the script with `manual_override` and then with `on`, run one after the other, in the order that FUXA's server gets them, which is normally the order of the events.
 
 ### A locked group
 
@@ -203,8 +206,16 @@ A protection that trips (`fault`) or a switch on the relay's panel (`local_contr
 ### What to expect
 
 - A switch can take up to 10 seconds, because the control script waits until the relay reports the group's new state. After a mode change, the relay needs 3 seconds before it takes a switch command, and the script waits for those as well. A mode change also waits until the relay reports the new mode.
-- A view doesn't show what the control script returns. To see it, run the script from FUXA's script editor, in its **Test** panel. It returns texts such as `Group 1 is now off.`, or `Group 1 (schedule) takes on and off only in manual override. Set it to manual_override first. Nothing was sent.`
-- If the relay doesn't report the change in time, the script says so. The relay keeps the command and may still carry it out.
+- A view doesn't show what the control script returns, so the script also writes it into `Device.LastCommand`. You can also run the script from FUXA's script editor, in its **Test** panel. It returns texts such as `Group 1 is now off.`, or `Group 1 (schedule) doesn't take on or off in this mode: set it to manual_override first. Nothing was sent.` A test run of the telemetry script that meets the scheduled one under way says `The last reading is still running`.
+- If the relay doesn't report a switch in time, the script says so: the relay keeps the command and may still carry it out. A command that another one still held up wasn't sent at all, and the script says that instead.
+
+### Who can switch the relay
+
+The control script switches the relay's groups and releases their locks for anyone who can run it. With FUXA's defaults, security off and its server listening on every network interface, that is anyone who reaches FUXA's port, through FUXA's API as well as through its views. Before you add control buttons:
+
+- turn FUXA's security on, and give the people who may switch the relay accounts of their own;
+- in FUXA's list of scripts, narrow the control script's permission to them: the scripts file lets every user group run it;
+- keep FUXA's port off networks you don't trust.
 
 ## Changes in version 2.0.0
 
@@ -212,7 +223,7 @@ Version 2.0.0 follows the relay's current firmware, which switches its relays in
 
 - **Relay groups.** The tags of the four groups, `Group_1.` to `Group_4.`, hold each group's state, mode, cause and lock. The control script takes a group and a command (`on`, `off`, `schedule`, `manual_override`, `managed` or `release`) in place of `lineIndex`, `cmdType` and `state`. Locked groups and their release are new. The three-phase rule, which switched every line together, is gone: groups do that now.
 - **Channels.** The `Line_1.` to `Line_4.` tags are now `Channel_1.` to `Channel_4.`, with the new tags `Frequency` and `Group`. `Manual` is gone: a group's mode is in its `Mode` tag. The spectrum tags `FFT.Line_1_V` and the like are now `Channel_1.FFT_V` and the like.
-- **The relay.** The new tags `Device.Online`, `Device.Stale` and `Device.Status` say whether FUXA reads the relay.
+- **The relay.** The new tags `Device.Online`, `Device.Stale` and `Device.Status` say whether FUXA reads the relay, and `Device.LastCommand` what the control script did last.
 - **Names.** The files, the device (now `iON Smart Relay`, id `d_ion_smart_relay`), the scripts (now `iON_Smart_Relay_Telemetry`, `iON_Smart_Relay_Events_FFT` and `iON_Smart_Relay_Control`) and the tags have new names and ids. Importing them adds a new device and new scripts: delete the earlier device and scripts in FUXA's editor first.
 
 Version 2.0.0 also has what changed in October, after the first files, which did nothing in FUXA 1.3.5: FUXA's server didn't run devices of their type, and their scripts stopped at their first line, because FUXA's scripts can't load axios with `require()`.
@@ -227,8 +238,8 @@ Version 2.0.0 also has what changed in October, after the first files, which did
 
 | Test | What it checks |
 |---|---|
-| `test/scripts.test.js` | The three scripts against a simulated relay from the ion-lan repository, in a stand-in for FUXA's server that compiles the scripts and keeps their tags the way FUXA 1.3.5 does. Readings, groups and a regroup, switching and modes, locks and their release, refused commands that send nothing, a timeout, a relay that is starting or out of reach, HTTPS with the passcode and a client certificate, events and harmonics. Each test also checks that the scripts named only tags that the device file has, and sent the relay only the requests that the drivers may send. |
-| `test/e2e-real-fuxa.test.js` | The files in a real FUXA, end to end: FUXA's server and the simulated relay on 127.0.0.1, the device imported as the editor does, the scripts added with `add-scripts.js`, then the tags, the control script run the way a view runs it, the events, a lock and its release, a regroup and a restart of FUXA. |
+| `test/scripts.test.js` | The three scripts against a simulated relay from the ion-lan repository, in a stand-in for FUXA's server that compiles the scripts and keeps their tags the way FUXA 1.3.5 does. Readings, groups and a regroup, switching and modes, locks and their release, refused commands that send nothing, runs that come together, a timeout, a relay that is starting or out of reach, a package that is missing or too old, HTTPS with the passcode and a client certificate, events and harmonics, and an update of the scripts while FUXA runs. Each test also checks that the scripts named only tags that the device file has, and sent the relay only the requests that the drivers may send. |
+| `test/e2e-real-fuxa.test.js` | The files in a real FUXA, end to end: FUXA's server and the simulated relay on 127.0.0.1, the device imported as the editor does, the scripts added with `add-scripts.js`, then the tags, the control script run the way a view runs it (also a button with two events), the scripts run from the editor's Test panel, the events, a lock and its release, a regroup and a restart of FUXA. |
 | `test/add-scripts.test.js` | The command, against a stand-in for FUXA's API. |
 | `test/build.test.js` | That the two files are what `build.js` makes from `src/`. |
 
