@@ -1,2 +1,5 @@
-Connecting Fuxa to HANbreaker | Google AI Studio.webloc
+*.webloc
 *.zip
+.DS_Store
+.venv/
+node_modules/
